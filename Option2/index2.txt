@@ -1,0 +1,81 @@
+require('dotenv').config();
+const express = require('express');
+const cors = require('cors');
+const Ably = require('ably');
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+// Initialize Ably with server API key
+const ably = new Ably.Rest({ key: "ocuAGg.X5rfRw:SMriDJ2Ofcx7kmjD4UNlJMPmJ-yQxkE23DSeiJ7t7XM" });
+const channel = ably.channels.get('group-chat');
+
+// In-memory message store
+let messages = [];
+
+// ---------- THOMPSON NFA MODERATION MODULE ----------
+/*
+  Placeholder for your Thompson NFA.
+  Expose a function `isModerated(text)` that returns true if the message
+  should be replaced by moderation notice.
+*/
+function isModerated(text) {
+  // TODO: Replace with your actual Thompson NFA check
+  const lower = text.toLowerCase();
+  // Example placeholder: moderate if "bad" is in text
+  return lower.includes('bad');
+}
+
+// ---------- HTTP ENDPOINTS ----------
+
+// Health check
+app.get('/', (req, res) => res.send('Backend running ✅'));
+
+// Provide previous messages
+app.get('/messages', (req, res) => res.json(messages));
+
+// Publish message
+app.post('/message', async (req, res) => {
+  try {
+    const { user, text } = req.body;
+    if (!user || !text) return res.status(400).send('Missing user or text');
+
+    // Apply moderation
+    const moderated = isModerated(text);
+    const finalMessage = {
+      user,
+      text: moderated ? "This message was moderated by the auto-moderation system" : text,
+      time: new Date().toISOString()
+    };
+
+    // Save message
+    messages.push(finalMessage);
+
+    // Publish via Ably
+    await channel.publish('message', finalMessage);
+    console.log('📤 Published message:', finalMessage);
+
+    res.json({ success: true, moderated });
+  } catch (err) {
+    console.error('Publish error:', err);
+    res.status(500).send('Publish failed');
+  }
+});
+
+// Clear all messages (optional)
+app.post('/clear', async (req, res) => {
+  messages = [];
+  try {
+    await channel.publish('clear', { info: 'All messages cleared' });
+    console.log('🧹 Cleared all messages');
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Clear error:', err);
+    res.status(500).send('Clear failed');
+  }
+});
+
+// ---------- START SERVER ----------
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`🚀 Backend running on port ${PORT}`));
